@@ -1,0 +1,1 @@
+add_executable(dns main.cpp dns.cpp)
