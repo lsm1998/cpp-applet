@@ -2,23 +2,30 @@
 #include <unistd.h>
 #include <iostream>
 #include <sstream>
+#include <cstring>
+#include <arpa/inet.h>
+#include <random>
 
 namespace applet::network::dns
 {
     std::string ResolveResult::toString() const
     {
-        // Server:         fe80::1%14
-        // Address:        fe80::1%14#53
-        // Non-authoritative answer:
-        // Name:   www.lsm1998.com
-        // Address: 124.223.1.93
         std::stringstream result;
-        result << "Server:\t\t" + server + "\n";
-        result << "Address:\t" + address + "\n";
-        result << "Non-authoritative answer:\n";
-        for (const auto& answer : answers)
+        result << "Server:\t\t" << server << "\n";
+        result << "Address:\t" << address << "\n\n";
+
+        if (answers.empty())
         {
-            result << "Address:\t" + answer + "\n";
+            result << "*** No valid answers found ***\n";
+        }
+        else
+        {
+            result << "Non-authoritative answer:\n";
+            for (const auto& [name, addr] : answers)
+            {
+                result << "Name:\t" << name << "\n";
+                result << "Address:\t" << addr << "\n";
+            }
         }
         return result.str();
     }
@@ -26,16 +33,21 @@ namespace applet::network::dns
     ResolveResult Dns::nslookup() const
     {
         sockaddr_in dest{};
-        const int fd = socket(dest);
+        const int fd = createSocket(dest);
         if (fd < 0)
         {
+            perror("Socket creation failed");
             return {};
         }
-        const auto packet = buidlPacket(domain);
+
+        const auto packet = buildPacket(domain);
+        constexpr socklen_t destLen = sizeof(dest);
+
         const ssize_t sendSize = sendto(fd, packet.data(), packet.size(), 0,
-                                        reinterpret_cast<sockaddr*>(&dest), sizeof(dest));
+                                        reinterpret_cast<sockaddr*>(&dest), destLen);
         if (sendSize < 0)
         {
+            perror("Sendto failed");
             close(fd);
             return {};
         }
@@ -43,60 +55,48 @@ namespace applet::network::dns
         // 接收响应
         uint8_t buffer[DNS_RESPONSE_MAX_SIZE];
         const ssize_t recvSize = recvfrom(fd, buffer, sizeof(buffer), 0, nullptr, nullptr);
+
+        ::close(fd);
+
         if (recvSize < 0)
         {
-            close(fd);
+            // 超时或错误
             return {};
         }
-        buffer[recvSize] = '\0';
-        close(fd);
 
-        // 解析响应
         return parseResponse(buffer, static_cast<size_t>(recvSize));
     }
 
-    std::vector<uint8_t> Dns::buidlPacket(const std::string_view domain)
+    std::vector<uint8_t> Dns::buildPacket(const std::string_view domain)
     {
-        // 构建DNS 查询包
         std::vector<uint8_t> packet;
 
-        // 构建DNS 查询Header
+        // 构建 DNS Header
         DnsHeader dns_header{};
         buildDnsHeader(dns_header);
-
-        auto formatted_domain = formatDomainName(domain);
-
-        // 构建DNS 查询问题部分
-        DnsQuestion dns_question{};
-        dns_question.qtype = htons(DNS_QUERY_TYPE_A);
-        dns_question.qclass = htons(DNS_QUERY_CLASS_IN);
-
-        // 将DNS Header 添加到包中
         packet.insert(packet.end(),
                       reinterpret_cast<uint8_t*>(&dns_header),
                       reinterpret_cast<uint8_t*>(&dns_header) + sizeof(DnsHeader));
 
-        // 将格式化后的域名添加到包中
-        packet.insert(packet.end(),
-                      formatted_domain.begin(),
-                      formatted_domain.end());
+        // 构建 Question Section
+        auto formatted_domain = formatDomainName(domain);
+        packet.insert(packet.end(), formatted_domain.begin(), formatted_domain.end());
 
-        // 将DNS 查询问题部分添加到包中
-        packet.insert(packet.end(),
-                      reinterpret_cast<uint8_t*>(&dns_question),
-                      reinterpret_cast<uint8_t*>(&dns_question) + sizeof(DnsQuestion));
+        // 查询类型和类
+        uint16_t qtype = htons(DNS_QUERY_TYPE_A);
+        uint16_t qclass = htons(DNS_QUERY_CLASS_IN);
+
+        packet.insert(packet.end(), reinterpret_cast<uint8_t*>(&qtype), reinterpret_cast<uint8_t*>(&qtype) + 2);
+        packet.insert(packet.end(), reinterpret_cast<uint8_t*>(&qclass), reinterpret_cast<uint8_t*>(&qclass) + 2);
+
         return packet;
     }
 
     void Dns::buildDnsHeader(DnsHeader& dns_header)
     {
-        // 设置事务ID
         dns_header.id = generateRandomDnsID();
-        // 标准查询
         dns_header.flags = htons(DNS_FLAG_QUERY);
-        // 问题数为1
         dns_header.qd_count = htons(1);
-        // 回答数、授权记录数和附加记录数为0
         dns_header.an_count = 0;
         dns_header.ns_count = 0;
         dns_header.ar_count = 0;
@@ -135,24 +135,90 @@ namespace applet::network::dns
     uint16_t Dns::generateRandomDnsID()
     {
         thread_local std::random_device rd;
-
         thread_local std::mt19937 gen(rd());
-
         std::uniform_int_distribution<uint16_t> dis(0, 65535);
         return dis(gen);
     }
 
-    int Dns::socket(sockaddr_in& dest)
+    int Dns::createSocket(sockaddr_in& dest)
     {
         const int fd = ::socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
-        if (fd < 0)
-        {
-            return -1;
-        }
+        if (fd < 0) return -1;
+
+        // 设置 2 秒接收超时
+        constexpr timeval tv{2, 0};
+        setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+
+        std::memset(&dest, 0, sizeof(dest));
         dest.sin_family = AF_INET;
         dest.sin_port = htons(DNS_PORT);
         inet_pton(AF_INET, DNS_SERVER_IP, &dest.sin_addr);
         return fd;
+    }
+
+    uint16_t Dns::readU16(const uint8_t* ptr)
+    {
+        uint16_t val;
+        std::memcpy(&val, ptr, sizeof(uint16_t));
+        return ntohs(val);
+    }
+
+    // 核心解码函数：处理 DNS 压缩指针 (0xC0)
+    std::string Dns::decodeDomainName(const uint8_t* buffer, const size_t size, size_t& offset)
+    {
+        std::string name;
+        bool jumped = false;
+        size_t original_offset = 0;
+        size_t current_offset = offset;
+        int jump_count = 0; // 防止无限循环
+
+        while (true)
+        {
+            if (current_offset >= size) return "";
+
+            const uint8_t len = buffer[current_offset];
+
+            // 1. 压缩指针 (11xxxxxx)
+            if ((len & 0xC0) == 0xC0)
+            {
+                if (current_offset + 1 >= size) return "";
+
+                // 计算跳转位置
+                uint16_t ptr_val = readU16(buffer + current_offset);
+                size_t target_offset = ptr_val & 0x3FFF;
+
+                if (!jumped)
+                {
+                    // 只有第一次跳转时记录原始位置，用于解析完后返回
+                    original_offset = current_offset + 2;
+                    jumped = true;
+                }
+
+                current_offset = target_offset;
+
+                if (++jump_count > 10) return ""; // 防御攻击
+                continue;
+            }
+
+            // 2. 结束符
+            if (len == 0)
+            {
+                if (!jumped) original_offset = current_offset + 1;
+                break;
+            }
+
+            // 3. 普通标签
+            current_offset++;
+            if (current_offset + len > size) return "";
+
+            if (!name.empty()) name += ".";
+            name.append(reinterpret_cast<const char*>(buffer + current_offset), len);
+            current_offset += len;
+        }
+
+        // 更新外部 offset
+        offset = original_offset;
+        return name;
     }
 
     ResolveResult Dns::parseResponse(const uint8_t* buffer, const size_t size)
@@ -160,48 +226,62 @@ namespace applet::network::dns
         ResolveResult result;
         size_t offset = 0;
 
-        if (size < sizeof(DnsHeader))
-        {
-            return result;
-        }
+        if (size < sizeof(DnsHeader)) return result;
 
-        // 解析DNS Header
-        const DnsHeader* dns_header = reinterpret_cast<const DnsHeader*>(buffer);
+        // 1. 解析 Header
+        DnsHeader dns_header;
+        std::memcpy(&dns_header, buffer, sizeof(DnsHeader));
         offset += sizeof(DnsHeader);
 
-        // 跳过查询部分
-        for (int i = 0; i < ntohs(dns_header->qd_count); ++i)
+        int qd_count = ntohs(dns_header.qd_count);
+        int an_count = ntohs(dns_header.an_count);
+
+        // 2. 跳过 Question Section
+        for (int i = 0; i < qd_count; ++i)
         {
-            while (offset < size && buffer[offset] != 0)
-            {
-                offset += buffer[offset] + 1;
-            }
-            offset += 5; // 跳过 null byte, qtype 和 qclass
+            decodeDomainName(buffer, size, offset); // 这里会自动更新 offset
+            offset += 4; // QTYPE + QCLASS
         }
 
-        // 解析回答部分
-        for (int i = 0; i < ntohs(dns_header->an_count); ++i)
+        // 3. 解析 Answer Section
+        for (int i = 0; i < an_count; ++i)
         {
-            if (offset + 12 > size)
-            {
-                return result;
-            }
+            if (offset >= size) break;
 
+            // 解析记录名 (例如 www.baidu.com)
+            std::string record_name = decodeDomainName(buffer, size, offset);
+
+            if (offset + 10 > size) break; // 头部长度不足
+
+            uint16_t type = readU16(buffer + offset);
             offset += 2;
-            const uint16_t type = ntohs(*reinterpret_cast<const uint16_t*>(buffer + offset));
+            uint16_t clazz = readU16(buffer + offset);
             offset += 2;
+            offset += 4; // TTL (跳过)
+            uint16_t data_len = readU16(buffer + offset);
             offset += 2;
-            offset += 4;
-            const uint16_t data_len = ntohs(*reinterpret_cast<const uint16_t*>(buffer + offset));
-            offset += 2;
+
+            if (offset + data_len > size) break;
+
+            // 记录 RDATA 开始位置，确保最后强制对其
+            size_t rdata_start = offset;
 
             if (type == DNS_QUERY_TYPE_A && data_len == 4)
             {
                 char ip_str[INET_ADDRSTRLEN];
                 inet_ntop(AF_INET, buffer + offset, ip_str, sizeof(ip_str));
-                result.answers.emplace_back(ip_str);
+                result.answers.emplace_back(record_name, std::string(ip_str));
             }
-            offset += data_len;
+            else if (type == DNS_QUERY_TYPE_CNAME)
+            {
+                // CNAME 的数据部分也是域名，需要解码
+                size_t temp_offset = offset;
+                std::string cname = decodeDomainName(buffer, size, temp_offset);
+                result.answers.emplace_back(record_name, cname);
+            }
+
+            // 强制跳到下一条记录的开始 (无论 RDATA 解析是否消耗了字节)
+            offset = rdata_start + data_len;
         }
 
         result.server = DNS_SERVER_IP;

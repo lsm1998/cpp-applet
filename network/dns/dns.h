@@ -17,6 +17,9 @@ namespace applet::network::dns
     // 查询类 IN
     constexpr auto DNS_QUERY_CLASS_IN = 1;
 
+    // 查询类型 CNAME
+    constexpr uint16_t DNS_QUERY_TYPE_CNAME = 5;
+
     // DNS 端口号
     constexpr auto DNS_PORT = 53;
 
@@ -54,7 +57,7 @@ namespace applet::network::dns
     {
         std::string server;
         std::string address;
-        std::vector<std::string> answers;
+        std::vector<std::pair<std::string, std::string>> answers;
 
         [[nodiscard]] std::string toString() const;
     };
@@ -72,7 +75,7 @@ namespace applet::network::dns
 
     private:
         // 构建 DNS 查询包
-        static std::vector<uint8_t> buidlPacket(std::string_view domain);
+        static std::vector<uint8_t> buildPacket(std::string_view domain) ;
 
         // 构建 DNS 查询 Header
         static void buildDnsHeader(DnsHeader& dns_header);
@@ -84,7 +87,13 @@ namespace applet::network::dns
         static uint16_t generateRandomDnsID();
 
         // 创建 UDP 套接字并设置目标地址
-        static int socket(sockaddr_in& dest);
+        static int createSocket(sockaddr_in& dest);
+
+        // 读取网络字节序的 16 位整数
+        static uint16_t readU16(const uint8_t* ptr);
+
+        // 解码域名
+        static std::string decodeDomainName(const uint8_t* buffer, size_t size, size_t& offset);
 
         // 解析 DNS 响应包
         static ResolveResult parseResponse(const uint8_t* buffer, size_t size);
