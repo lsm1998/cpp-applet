@@ -56,7 +56,7 @@ namespace applet::network::dns
         uint8_t buffer[DNS_RESPONSE_MAX_SIZE];
         const ssize_t recvSize = recvfrom(fd, buffer, sizeof(buffer), 0, nullptr, nullptr);
 
-        ::close(fd);
+        close(fd);
 
         if (recvSize < 0)
         {
@@ -64,6 +64,7 @@ namespace applet::network::dns
             return {};
         }
 
+        // 解析响应
         return parseResponse(buffer, static_cast<size_t>(recvSize));
     }
 
@@ -94,7 +95,7 @@ namespace applet::network::dns
 
     void Dns::buildDnsHeader(DnsHeader& dns_header)
     {
-        dns_header.id = generateRandomDnsID();
+        dns_header.id = htons(generateRandomDnsID());
         dns_header.flags = htons(DNS_FLAG_QUERY);
         dns_header.qd_count = htons(1);
         dns_header.an_count = 0;
@@ -108,6 +109,7 @@ namespace applet::network::dns
         size_t start = 0;
         size_t end = 0;
 
+        // 分割域名并添加长度前缀
         while ((end = domain.find('.', start)) != std::string::npos)
         {
             auto len = static_cast<uint8_t>(end - start);
@@ -229,7 +231,7 @@ namespace applet::network::dns
         if (size < sizeof(DnsHeader)) return result;
 
         // 1. 解析 Header
-        DnsHeader dns_header;
+        DnsHeader dns_header{};
         std::memcpy(&dns_header, buffer, sizeof(DnsHeader));
         offset += sizeof(DnsHeader);
 
@@ -239,8 +241,8 @@ namespace applet::network::dns
         // 2. 跳过 Question Section
         for (int i = 0; i < qd_count; ++i)
         {
-            decodeDomainName(buffer, size, offset); // 这里会自动更新 offset
-            offset += 4; // QTYPE + QCLASS
+            decodeDomainName(buffer, size, offset);
+            offset += 4;
         }
 
         // 3. 解析 Answer Section
@@ -255,7 +257,7 @@ namespace applet::network::dns
 
             uint16_t type = readU16(buffer + offset);
             offset += 2;
-            uint16_t clazz = readU16(buffer + offset);
+            // uint16_t clazz = readU16(buffer + offset);
             offset += 2;
             offset += 4; // TTL (跳过)
             uint16_t data_len = readU16(buffer + offset);

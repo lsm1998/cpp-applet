@@ -29,6 +29,7 @@ namespace applet::network::dns
     // DNS 回复报文最大长度
     constexpr auto DNS_RESPONSE_MAX_SIZE = 512;
 
+#pragma pack(push, 1)
     struct DnsHeader
     {
         // 事务 ID，由客户端生成，服务器原样返回，用于匹配请求和响应
@@ -52,6 +53,7 @@ namespace applet::network::dns
         // 查询类，通常为 IN（互联网）
         uint16_t qclass;
     };
+#pragma pack(pop)
 
     struct ResolveResult
     {
@@ -75,7 +77,7 @@ namespace applet::network::dns
 
     private:
         // 构建 DNS 查询包
-        static std::vector<uint8_t> buildPacket(std::string_view domain) ;
+        static std::vector<uint8_t> buildPacket(std::string_view domain);
 
         // 构建 DNS 查询 Header
         static void buildDnsHeader(DnsHeader& dns_header);

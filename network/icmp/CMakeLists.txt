@@ -1,0 +1,1 @@
+add_executable(icmp main.cpp icmp.cpp)
