@@ -1,0 +1,13 @@
+enableAnonymousLogin=false
+port=2121
+rootDirectory=./
+
+users.1.username=root
+users.1.password=root
+users.1.home_directory=./data
+users.1.permissions=read,write,upload,download
+
+users.2.username=readonly
+users.2.password=readonly
+users.2.home_directory=./data
+users.2.permissions=read,download
