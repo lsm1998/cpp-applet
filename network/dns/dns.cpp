@@ -180,14 +180,14 @@ namespace applet::network::dns
 
             const uint8_t len = buffer[current_offset];
 
-            // 1. 压缩指针 (11xxxxxx)
+            // 1. 压缩指针
             if ((len & 0xC0) == 0xC0)
             {
                 if (current_offset + 1 >= size) return "";
 
                 // 计算跳转位置
-                uint16_t ptr_val = readU16(buffer + current_offset);
-                size_t target_offset = ptr_val & 0x3FFF;
+                const uint16_t ptr_val = readU16(buffer + current_offset);
+                const size_t target_offset = ptr_val & 0x3FFF;
 
                 if (!jumped)
                 {

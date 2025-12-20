@@ -84,8 +84,20 @@ namespace applet::network::ftp
     // TYPE 设置成功消息
     constexpr auto TYPE_SET_MESSAGE = "200 Type set ok\r\n";
 
+    // 参数语法错误消息
+    constexpr auto SYNTAX_ERROR_IN_PARAMETERS_MESSAGE = "501 Syntax error in parameters or arguments\r\n";
+
     // 无法打开数据连接消息
     constexpr auto CANT_OPEN_DATA_CONNECTION_MESSAGE = "425 Can't open data connection.\r\n";
+
+    // 改变目录成功消息
+    constexpr auto CHANGE_DIRECTORY_SUCCESS_MESSAGE = "250 Directory successfully changed.\r\n";
+
+    // 文件传输开始消息
+    constexpr auto FILE_TRANSFER_START_MESSAGE = "150 Opening data connection.\r\n";
+
+    // 文件传输完成消息
+    constexpr auto FILE_TRANSFER_COMPLETE_MESSAGE = "226 Transfer complete.\r\n";
 
     struct FtpUser
     {
