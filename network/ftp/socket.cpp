@@ -65,4 +65,35 @@ namespace applet::network::ftp
     {
         return ::accept(fd, reinterpret_cast<sockaddr*>(&addr), len);
     }
+
+    int Socket::connect(const std::string& host, uint16_t port) const
+    {
+        sockaddr_in addr{};
+        addr.sin_addr.s_addr = inet_addr(host.c_str());
+        addr.sin_family = AF_INET;
+        addr.sin_port = htons(port);
+
+        // 设置超时选项
+        timeval timeout{};
+        timeout.tv_sec = 5; // 5 秒超时
+        timeout.tv_usec = 0;
+        setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
+        setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout));
+
+        if (::connect(fd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) < 0)
+        {
+            return -1;
+        }
+        return fd;
+    }
+
+    ssize_t Socket::send(const void* buf, const size_t len, const int flags) const
+    {
+        return ::send(fd, buf, len, flags);
+    }
+
+    ssize_t Socket::recv(void* buf, const size_t len, const int flags) const
+    {
+        return ::recv(fd, buf, len, flags);
+    }
 }

@@ -38,6 +38,9 @@ namespace applet::network::ftp
         using namespace applet::network::ftp;
         FtpSession session(fd);
         write(fd, WELCOME_MESSAGE, strlen(WELCOME_MESSAGE));
+
+        std::string data;
+        data.reserve(BUFFER_SIZE);
         while (true)
         {
             char buffer[BUFFER_SIZE];
@@ -49,33 +52,26 @@ namespace applet::network::ftp
                     << ntohs(addr.sin_port) << std::endl;
                 break;
             }
-            buffer[n] = '\0';
-            std::string_view data(buffer);
+            data.append(buffer, n);
 
-            // 是否以换行结尾
-            if (data.size() < 2 || data.substr(data.size() - 2) != "\r\n")
-            {
-                const auto error_msg = SYNTAX_ERROR_IN_PARAMETERS_MESSAGE;
-                write(fd, error_msg, strlen(error_msg));
-                continue;
-            }
-
-            std::vector<std::string> commands;
-
-            // 解析多行命令
             while (true)
             {
                 const auto lineEndPos = data.find("\r\n");
+                // 是否存在完整命令行
                 if (lineEndPos == std::string_view::npos)
                 {
+                    if (data.size() > BUFFER_SIZE * 10) // 防止命令过长
+                    {
+                        write(fd, QUIT_RESPONSE, strlen(QUIT_RESPONSE));
+                        close(fd);
+                        return;
+                    }
                     break;
                 }
-                commands.emplace_back(data.substr(0, lineEndPos));
-                data = data.substr(lineEndPos + 2);
-            }
+                std::string command = data.substr(0, lineEndPos);
+                data.erase(0, lineEndPos + 2);
 
-            for (const auto& command : commands)
-            {
+                // 处理命令
                 auto result = processFtpCommand(session, command);
                 if (session.quitFlag_) // 处理退出
                 {
@@ -83,6 +79,7 @@ namespace applet::network::ftp
                     close(fd);
                     return;
                 }
+                // 发送响应
                 write(fd, result.c_str(), result.size());
             }
         }

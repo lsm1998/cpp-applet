@@ -170,6 +170,7 @@ namespace applet::network::ftp
             serverIp = getLocalIp(fd_);
         }
 
+        std::ranges::replace(serverIp, '.', ',');
         const int p1 = port / 256;
         const int p2 = port % 256;
         char buf[128];
