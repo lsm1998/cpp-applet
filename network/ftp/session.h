@@ -2,11 +2,11 @@
 #define CPP_APPLET_SESSION_H
 
 #include "common.h"
+#include "hook.h"
 #include <string>
 #include <unordered_map>
 #include <set>
-
-#include "hook.h"
+#include <filesystem>
 
 namespace applet::network::ftp
 {
@@ -33,6 +33,8 @@ namespace applet::network::ftp
 
         std::string handlePass(std::string_view arg);
 
+        std::string handleFeat(std::string_view arg);
+
         static std::string handleSyst(std::string_view arg);
 
         std::string handlePwd(std::string_view arg);
@@ -52,6 +54,8 @@ namespace applet::network::ftp
 
         [[nodiscard]] std::string getCurrentAbsolutePath() const;
 
+        static std::string buildFileEntryInfo(const std::filesystem::directory_entry& entry);
+
         static const std::unordered_map<std::string, FtpCommandHandler> handler;
 
         std::string commandBuffer_; // 命令缓冲区
@@ -68,32 +72,6 @@ namespace applet::network::ftp
     public:
         bool isLoggedIn_ = false; // 是否已登录
         bool quitFlag_{false}; // 是否退出
-    };
-
-    const std::unordered_map<std::string, FtpCommandHandler> handlers = {
-        {"USER", executeCommand(&FtpSession::handleUser, ftpNonEmptyArgHook, ftpRepeatLoginHook)},
-        {"ROOT", executeCommand(&FtpSession::handleRoot, ftpNonEmptyArgHook, ftpRepeatLoginHook)},
-        {"PASS", executeCommand(&FtpSession::handlePass, ftpNonEmptyArgHook, ftpRepeatLoginHook)},
-        {"PASV", executeCommand(&FtpSession::handlePasv, ftpAuthHook)},
-        {"PWD", executeCommand(&FtpSession::handlePwd, ftpAuthHook)},
-        {"PORT", executeCommand(&FtpSession::handlePort, ftpAuthHook, ftpNonEmptyArgHook)},
-        {"LIST", executeCommand(&FtpSession::handleList, ftpAuthHook)},
-        {"TYPE", executeCommand(&FtpSession::handleType, ftpAuthHook)},
-        {"RETR", executeCommand(&FtpSession::handleRetr, ftpAuthHook, ftpNonEmptyArgHook)},
-        {"STOR", executeCommand(&FtpSession::handleStor, ftpAuthHook, ftpNonEmptyArgHook)},
-        {"CWD", executeCommand(&FtpSession::handleCwd, ftpAuthHook, ftpNonEmptyArgHook)},
-        {
-            "AUTH", executeCommand([](FtpSession&, const std::string_view arg)
-            {
-                return FtpSession::handleAuth(arg);
-            })
-        },
-        {
-            "SYST", executeCommand([](FtpSession&, const std::string_view arg)
-            {
-                return FtpSession::handleSyst(arg);
-            }, ftpAuthHook)
-        },
     };
 }
 

@@ -83,7 +83,6 @@ namespace applet::network::ftp
                     close(fd);
                     return;
                 }
-                std::cout << "Received command: " << command << ", Response: " << result;
                 write(fd, result.c_str(), result.size());
             }
         }

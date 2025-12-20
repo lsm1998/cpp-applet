@@ -4,9 +4,39 @@
 #include <iostream>
 #include <arpa/inet.h>
 #include <netdb.h>
+#include <sys/stat.h>
+#include <pwd.h>
+#include <grp.h>
 
 namespace applet::network::ftp
 {
+    const std::unordered_map<std::string, FtpCommandHandler> handlers = {
+        {"USER", executeCommand(&FtpSession::handleUser, ftpNonEmptyArgHook, ftpRepeatLoginHook)},
+        {"ROOT", executeCommand(&FtpSession::handleRoot, ftpNonEmptyArgHook, ftpRepeatLoginHook)},
+        {"PASS", executeCommand(&FtpSession::handlePass, ftpNonEmptyArgHook, ftpRepeatLoginHook)},
+        {"FEAT", executeCommand(&FtpSession::handleFeat, ftpAuthHook)},
+        {"PASV", executeCommand(&FtpSession::handlePasv, ftpAuthHook)},
+        {"PWD", executeCommand(&FtpSession::handlePwd, ftpAuthHook)},
+        {"PORT", executeCommand(&FtpSession::handlePort, ftpAuthHook, ftpNonEmptyArgHook)},
+        {"LIST", executeCommand(&FtpSession::handleList, ftpAuthHook)},
+        {"TYPE", executeCommand(&FtpSession::handleType, ftpAuthHook)},
+        {"RETR", executeCommand(&FtpSession::handleRetr, ftpAuthHook, ftpNonEmptyArgHook)},
+        {"STOR", executeCommand(&FtpSession::handleStor, ftpAuthHook, ftpNonEmptyArgHook)},
+        {"CWD", executeCommand(&FtpSession::handleCwd, ftpAuthHook, ftpNonEmptyArgHook)},
+        {
+            "AUTH", executeCommand([](FtpSession&, const std::string_view arg)
+            {
+                return FtpSession::handleAuth(arg);
+            })
+        },
+        {
+            "SYST", executeCommand([](FtpSession&, const std::string_view arg)
+            {
+                return FtpSession::handleSyst(arg);
+            }, ftpAuthHook)
+        },
+    };
+
     std::string FtpSession::dispatch(const std::string& cmd, const std::string_view arg)
     {
         if (handlers.contains(cmd))
@@ -74,6 +104,11 @@ namespace applet::network::ftp
         return LOGIN_FAILURE_MESSAGE;
     }
 
+    std::string FtpSession::handleFeat(std::string_view arg)
+    {
+        return FEATURE_LIST_MESSAGE;
+    }
+
     std::string FtpSession::handleSyst(std::string_view arg)
     {
         return SYSTEM_TYPE_MESSAGE;
@@ -117,6 +152,7 @@ namespace applet::network::ftp
 
         if (bind(pasvFd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) < 0)
         {
+            close(pasvFd);
             return CANT_OPEN_PASSIVE_CONNECTION_MESSAGE;
         }
 
@@ -154,7 +190,7 @@ namespace applet::network::ftp
             std::to_string(h4);
         activePort_ = p1 * 256 + p2;
         transferMode = TransferMode::ACTIVE;
-        return "200 PORT command successful\r\n";
+        return PORT_COMMAND_SUCCESS_MESSAGE;
     }
 
     std::string FtpSession::handleList(std::string_view arg)
@@ -189,17 +225,12 @@ namespace applet::network::ftp
         {
             std::filesystem::path rootPath = std::filesystem::absolute(rootDir);
             std::filesystem::path targetPath = std::filesystem::absolute(rootPath / dirToList.substr(1));
-            std::cout << "Listing directory: " << targetPath << std::endl;
+
+            std::cout << "操作目录: " << targetPath << std::endl;
+            std::cout << "arg: " << arg << std::endl;
             for (const auto& entry : std::filesystem::directory_iterator(targetPath))
             {
-                const auto filename = entry.path().filename().string();
-                const auto file_size = entry.is_directory() ? 0 : std::filesystem::file_size(entry.path());
-                const auto is_dir = entry.is_directory() ? 'd' : '-';
-                char line[BUFFER_SIZE];
-                // 生成类似于 Unix `ls -l` 的格式
-                snprintf(line, sizeof(line), "%c--------- 1 user group %10lld Jan 01 00:00 %s\r\n",
-                         is_dir, static_cast<long long>(file_size), filename.c_str());
-                listData += line;
+                listData += buildFileEntryInfo(entry);
             }
         }
         catch (const std::filesystem::filesystem_error&)
@@ -241,8 +272,6 @@ namespace applet::network::ftp
                 std::filesystem::is_directory(targetPath))
             {
                 currentDirectory_ = newPath;
-                std::cout << "目录切换成功 当前用户目录" << currentDirectory_ << ",";
-                std::cout << "绝对路径: " << targetPath << std::endl;
                 return CHANGE_DIRECTORY_SUCCESS_MESSAGE;
             }
             return DIRECTORY_NOT_FOUND_MESSAGE;
@@ -393,5 +422,96 @@ namespace applet::network::ftp
             return ConfigManager::GetInstance().rootDirectory;
         }
         return ConfigManager::GetInstance().rootDirectory + currentDirectory_;
+    }
+
+    std::string getPermissions(const mode_t mode)
+    {
+        std::string perms = "---------";
+        // User
+        if (mode & S_IRUSR) perms[0] = 'r';
+        if (mode & S_IWUSR) perms[1] = 'w';
+        if (mode & S_IXUSR) perms[2] = 'x';
+        // Group
+        if (mode & S_IRGRP) perms[3] = 'r';
+        if (mode & S_IWGRP) perms[4] = 'w';
+        if (mode & S_IXGRP) perms[5] = 'x';
+        // Others
+        if (mode & S_IROTH) perms[6] = 'r';
+        if (mode & S_IWOTH) perms[7] = 'w';
+        if (mode & S_IXOTH) perms[8] = 'x';
+        return perms;
+    }
+
+    std::string getTimeString(const time_t mtime)
+    {
+        struct tm* tm_info = localtime(&mtime);
+        char buffer[32];
+
+        time_t now = time(nullptr);
+        double diff = difftime(now, mtime);
+        // 半年大约是 6 * 30 * 24 * 3600 秒
+        const double six_months = 15552000.0;
+
+        if (diff > six_months || diff < 0)
+        {
+            // 超过半年，显示年份
+            strftime(buffer, sizeof(buffer), "%b %d  %Y", tm_info);
+        }
+        else
+        {
+            // 半年内，显示时间
+            strftime(buffer, sizeof(buffer), "%b %d %H:%M", tm_info);
+        }
+        return {buffer};
+    }
+
+    std::string FtpSession::buildFileEntryInfo(const std::filesystem::directory_entry& entry)
+    {
+        struct stat sb{};
+        if (stat(entry.path().c_str(), &sb) == -1)
+        {
+            return "";
+        }
+
+        // 1. 文件类型
+        char fileType = '-';
+        if (entry.is_directory())
+        {
+            fileType = 'd';
+        }
+        else if (entry.is_symlink()) fileType = 'l';
+
+        // 2. 权限字符串
+        std::string permsStr = getPermissions(sb.st_mode);
+
+        // 3. 硬链接数 (sb.st_nlink)
+
+        // 4. 所有者 (User)
+        std::string owner = std::to_string(sb.st_uid);
+        if (passwd* pw = getpwuid(sb.st_uid)) owner = pw->pw_name;
+
+        // 5. 所属组 (Group)
+        std::string group = std::to_string(sb.st_gid);
+        if (struct group* gr = getgrgid(sb.st_gid)) group = gr->gr_name;
+
+        // 6. 大小 (sb.st_size)
+        long long size = sb.st_size;
+
+        // 7. 时间 (sb.st_mtime)
+        std::string timeStr = getTimeString(sb.st_mtime);
+
+        // 8. 格式化输出
+        // 格式: [d/-][perms] [links] [owner] [group] [size] [date] [name]
+        char line[512];
+        snprintf(line, sizeof(line), "%c%s %4d %-8s %-8s %8lld %s %s\r\n",
+                 fileType,
+                 permsStr.c_str(),
+                 static_cast<int>(sb.st_nlink),
+                 owner.c_str(),
+                 group.c_str(),
+                 size,
+                 timeStr.c_str(),
+                 entry.path().filename().c_str());
+        return line;
     }
 }

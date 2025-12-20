@@ -36,6 +36,9 @@ namespace applet::network::ftp
     // 登录失败消息
     constexpr auto LOGIN_FAILURE_MESSAGE = "530 Login incorrect\r\n";
 
+    // 功能列表消息
+    constexpr auto FEATURE_LIST_MESSAGE = "211-Features:\r\n UTF8\r\n211 End\r\n";
+
     // 需要登录消息
     constexpr auto LOGIN_REQUIRED_MESSAGE = "530 Please login with USER and PASS\r\n";
 
@@ -98,6 +101,9 @@ namespace applet::network::ftp
 
     // 文件传输完成消息
     constexpr auto FILE_TRANSFER_COMPLETE_MESSAGE = "226 Transfer complete.\r\n";
+
+    // PORT 命令成功消息
+    constexpr auto PORT_COMMAND_SUCCESS_MESSAGE = "200 PORT command successful\r\n";
 
     struct FtpUser
     {

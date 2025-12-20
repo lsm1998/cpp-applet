@@ -4,7 +4,6 @@
 #include "common.h"
 #include <string>
 #include <tuple>
-#include <iostream>
 
 namespace applet::network::ftp
 {
@@ -31,21 +30,27 @@ namespace applet::network::ftp
         {
             std::string errorMessage;
             bool isAllowed = true;
-            (([&]
+
+            auto runHook = [&](auto& hook)
             {
-                // 执行每个钩子函数
-                auto [ok, message] = hooks(session, arg);
+                if (!isAllowed) return;
+                auto [ok, message] = hook(session, arg);
                 if (!ok)
                 {
                     isAllowed = false;
                     errorMessage = message;
                 }
-            }()), ...);
-            // 所有钩子函数通过，执行实际的命令处理函数
+            };
+
+            (runHook(hooks), ...);
+
+            // 拦截失败，返回错误信息
             if (!isAllowed)
             {
                 return errorMessage;
             }
+
+            // 只有通过所有检查才执行业务逻辑
             return handler(session, arg);
         };
     }
