@@ -22,7 +22,7 @@ namespace applet::network::ftp
         {"TYPE", executeCommand(&FtpSession::handleType, ftpAuthHook)},
         {"RETR", executeCommand(&FtpSession::handleRetr, ftpAuthHook, ftpNonEmptyArgHook)},
         {"STOR", executeCommand(&FtpSession::handleStor, ftpAuthHook, ftpNonEmptyArgHook)},
-        {"CWD", executeCommand(&FtpSession::handleCwd, ftpAuthHook, ftpNonEmptyArgHook)},
+        {"CWD", executeCommand(&FtpSession::handleCwd, ftpAuthHook)},
         {
             "AUTH", executeCommand([](FtpSession&, const std::string_view arg)
             {
@@ -256,22 +256,46 @@ namespace applet::network::ftp
 
     std::string FtpSession::handleCwd(const std::string_view arg)
     {
-        auto newPath = std::string(arg);
-        if (newPath.front() != '/')
+        std::filesystem::path newPath;
+
+        if (arg.empty()) // 回到根目录
         {
-            newPath = "/" + newPath;
+            newPath = "/";
+        }
+        else if (arg[0] == '/')
+        {
+            newPath = arg;
+        }
+        else // 相对路径
+        {
+            std::filesystem::path current(currentDirectory_);
+            newPath = current / arg;
         }
 
-        // 获取配置的根目录
-        const std::string rootDir = ConfigManager::GetInstance().rootDirectory;
+        newPath = newPath.lexically_normal();
+        std::string cleanPath = newPath.generic_string();
+        if (cleanPath.find("..") != std::string::npos)
+        {
+            cleanPath = "/"; // 遇到上级目录，直接回到根目录
+        }
+
+        if (cleanPath.empty()) cleanPath = "/";
+        if (cleanPath.back() == '/' && cleanPath.size() > 1) cleanPath.pop_back();
 
         try
         {
+            // 获取配置的根目录
+            const std::string rootDir = ConfigManager::GetInstance().rootDirectory;
             const std::filesystem::path rootPath = std::filesystem::absolute(rootDir);
-            if (const std::filesystem::path targetPath = std::filesystem::absolute(rootPath / newPath.substr(1));
-                std::filesystem::is_directory(targetPath))
+            std::filesystem::path targetPath;
+            if (cleanPath == "/")
+                targetPath = rootPath;
+            else
+                targetPath = rootPath / cleanPath.substr(1);
+
+            if (std::filesystem::exists(targetPath) && std::filesystem::is_directory(targetPath))
             {
-                currentDirectory_ = newPath;
+                currentDirectory_ = cleanPath;
                 return CHANGE_DIRECTORY_SUCCESS_MESSAGE;
             }
             return DIRECTORY_NOT_FOUND_MESSAGE;
