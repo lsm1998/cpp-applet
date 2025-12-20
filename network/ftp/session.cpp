@@ -1,4 +1,6 @@
 #include "session.h"
+
+#include <charconv>
 #include <filesystem>
 #include <unistd.h>
 #include <iostream>
@@ -121,7 +123,7 @@ namespace applet::network::ftp
         return {response};
     }
 
-    std::string FtpSession::handleType(std::string_view arg)
+    std::string FtpSession::handleType(const std::string_view arg)
     {
         if (arg == "A" || arg == "I")
         {
@@ -178,12 +180,41 @@ namespace applet::network::ftp
 
     std::string FtpSession::handlePort(const std::string_view arg)
     {
-        // 主动模式
-        int h1, h2, h3, h4, p1, p2;
-        if (sscanf(arg.data(), "%d,%d,%d,%d,%d,%d", &h1, &h2, &h3, &h4, &p1, &p2) != 6)
+        int nums[6];
+        const char* ptr = arg.data();
+        const char* end = arg.data() + arg.size();
+
+        for (int i = 0; i < 6; ++i)
         {
-            return "501 Syntax error in parameters or arguments\r\n";
+            auto [next_ptr, ec] = std::from_chars(ptr, end, nums[i]);
+            if (ec != std::errc())
+            {
+                return SYNTAX_ERROR_IN_PARAMETERS_MESSAGE;
+            }
+            ptr = next_ptr;
+
+            if (i < 5)
+            {
+                if (ptr >= end || *ptr != ',')
+                {
+                    return SYNTAX_ERROR_IN_PARAMETERS_MESSAGE;
+                }
+                ptr++;
+            }
         }
+
+        for (const int n : nums)
+        {
+            if (n < 0 || n > 255) return SYNTAX_ERROR_IN_PARAMETERS_MESSAGE;
+        }
+
+        const int h1 = nums[0];
+        const int h2 = nums[1];
+        const int h3 = nums[2];
+        const int h4 = nums[3];
+        const int p1 = nums[4];
+        const int p2 = nums[5];
+
         activeIp_ = std::to_string(h1) + "." +
             std::to_string(h2) + "." +
             std::to_string(h3) + "." +
@@ -369,7 +400,7 @@ namespace applet::network::ftp
         FILE* file = fopen(filePath.c_str(), "wb");
         if (file == nullptr)
         {
-            return "550 Failed to open file.\r\n";
+            return FAILED_TO_OPEN_FILE_MESSAGE;
         }
         const int clientFd = createDataConnection();
         if (clientFd < 0)

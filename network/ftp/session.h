@@ -50,12 +50,16 @@ namespace applet::network::ftp
     private:
         static std::string getLocalIp(int fd);
 
+        // 创建数据连接
         int createDataConnection();
 
+        // 获取当前绝对路径
         [[nodiscard]] std::string getCurrentAbsolutePath() const;
 
+        // 构建文件条目信息
         static std::string buildFileEntryInfo(const std::filesystem::directory_entry& entry);
 
+        // 命令处理函数映射表
         static const std::unordered_map<std::string, FtpCommandHandler> handler;
 
         std::string commandBuffer_; // 命令缓冲区

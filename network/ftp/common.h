@@ -93,6 +93,9 @@ namespace applet::network::ftp
     // 无法打开数据连接消息
     constexpr auto CANT_OPEN_DATA_CONNECTION_MESSAGE = "425 Can't open data connection.\r\n";
 
+    // 无法打开文件消息
+    constexpr auto FAILED_TO_OPEN_FILE_MESSAGE = "550 Failed to open file.\r\n";
+
     // 改变目录成功消息
     constexpr auto CHANGE_DIRECTORY_SUCCESS_MESSAGE = "250 Directory successfully changed.\r\n";
 
